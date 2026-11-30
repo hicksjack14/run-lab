@@ -1,0 +1,4 @@
+# Only for tools/garmin_workouts.py (Run Lab routines -> Garmin Connect). The app itself doesn't need these.
+# Install into Run Lab's own venv:  .venv/bin/pip install -r requirements-garmin.txt
+garminconnect[workout]==0.3.21
+curl_cffi>=0.15
