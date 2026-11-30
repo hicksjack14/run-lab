@@ -2,7 +2,7 @@
 
 A personal, local-first running app. Pulls runs from Strava (Garmin syncs into it), shows pace and heart rate, and replays each run on a live map with the songs Jack was listening to.
 
-Design and notes live in the Claude-Brain vault (`Run Lab/` folder). See `CLAUDE.md` for how to run and work on it.
+Design and notes live in the Claude-Brain vault (`Projects/Run Lab/` folder). See `CLAUDE.md` for how to run and work on it.
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
