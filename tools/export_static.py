@@ -6,6 +6,8 @@
 
 The snapshot is produced by running the app's own API over a temporary copy of the database, so every number
 matches the live app. Your real database is never modified. The site is plain files: no server needed.
+It also writes docs/lineup.json for the Fenix watch face (today's + tomorrow's workout, stretch and planned run, and the
+last run; schedule in config/daily_routine.json). The hourly update.sh run keeps it fresh.
 """
 import argparse
 import json
@@ -16,6 +18,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 import db
+from analysis import lineup, routine
 from server import WEB_DIR, create_app
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -51,14 +54,17 @@ def _write_json(path, data):
     path.write_text(json.dumps(round_floats(data), separators=(",", ":")))
 
 
-def export(source_db, out_dir=DEFAULT_OUT, trim_m=DEFAULT_TRIM_M, today=None):
+def export(source_db, out_dir=DEFAULT_OUT, trim_m=DEFAULT_TRIM_M, today=None, now=None, routine_path=routine.CONFIG):
     source_db, out_dir = Path(source_db), Path(out_dir)
     today = today or date.today()
+    now = now or datetime.now(timezone.utc)
+    routine_cfg = routine.load(routine_path)            # fail before touching docs/ if the routine file is broken
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp) / source_db.name                  # keeps the "demo.db" name so the demo flag carries over
         shutil.copy(source_db, work)
         conn = db.connect(work)
         trim_gps(conn, trim_m)
+        runs_for_watch = lineup.runs_from_db(conn)
         conn.close()
 
         client = create_app(work, today=lambda: today).test_client()
@@ -79,6 +85,8 @@ def export(source_db, out_dir=DEFAULT_OUT, trim_m=DEFAULT_TRIM_M, today=None):
         runs = client.get("/api/runs").get_json()
         for r in runs:
             _write_json(data / "runs" / f"{r['id']}.json", client.get(f"/api/runs/{r['id']}").get_json())
+        plan = client.get("/api/plan").get_json()
+        _write_json(out_dir / "lineup.json", lineup.build(routine_cfg, plan.get("workouts") or [], runs_for_watch, now))
         ics = client.get("/api/plan.ics")
         if ics.status_code == 200:
             (data / "plan.ics").write_bytes(ics.data)

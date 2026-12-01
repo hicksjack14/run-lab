@@ -124,6 +124,52 @@ def test_plan_dates():
         gw.parse_weekdays("mon,funday")
 
 
+def test_plan_dates_from_the_routine():
+    from analysis import routine
+    cfg = routine.load()
+    plan = gw.plan_dates(dt.date(2026, 11, 30), 14, routine_cfg=cfg)
+    assert [d for d, slot in plan if slot == "circuit"] == [
+        "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03",     # fall: Mon-Thu, no Fri/weekend
+        "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10",
+        "2026-12-11"]                                               # Fri Dec 11 = winter break (weekdays)
+    assert sum(1 for _, slot in plan if slot == "stretch") == 14
+    spring = gw.plan_dates(dt.date(2027, 1, 11), 7, routine_cfg=cfg)
+    assert [d for d, slot in spring if slot == "circuit"] == ["2027-01-11", "2027-01-12", "2027-01-14", "2027-01-15"]
+    override = gw.plan_dates(dt.date(2026, 11, 30), 7, {"sat"}, cfg)  # --circuit-days still wins
+    assert [d for d, slot in override if slot == "circuit"] == ["2026-12-05"]
+    with pytest.raises(ValueError):
+        gw.plan_dates(dt.date(2026, 11, 30), gw.MAX_SCHEDULE_DAYS + 1, routine_cfg=cfg)
+
+
+def schedule_args(**kw):
+    return types.SimpleNamespace(**({"days": 7, "circuit_days": None, "circuit": "circuit",
+                                     "start": "2026-11-30", "dry_run": False} | kw))
+
+
+def test_schedule_uses_the_routine_and_flags_old_entries(fake, capsys):
+    gw.cmd_sync(sync_args())
+    st = gw.load_state()
+    st["scheduled"] = {"2026-12-04|circuit": 7}   # left from the old mon,wed,fri schedule
+    gw.save_state(st)
+    gw.cmd_schedule(schedule_args())
+    circuit_id = gw.load_state()["workouts"]["circuit"]["id"]
+    days = [c[2] for c in fake.calls if c[0] == "schedule" and c[1] == circuit_id]
+    assert days == ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03"]
+    assert sum(1 for c in fake.calls if c[0] == "schedule") == 4 + 7
+    out = capsys.readouterr().out
+    assert "Not in the routine any more" in out and "2026-12-04|circuit" in out
+    assert not [c for c in fake.calls if c[0] == "unschedule"]   # it only reports; unschedule stays a separate step
+
+
+def test_schedule_dry_run_lists_days_and_times(fake, capsys):
+    gw.cmd_schedule(schedule_args(dry_run=True, days=3))
+    out = capsys.readouterr().out
+    assert "would add 2026-12-01 Tue Run Lab: Daily Circuit (not synced yet) at 14:30" in out
+    assert "would add 2026-12-01 Tue Run Lab: Stretch 15 (not synced yet) at 22:30" in out
+    assert "Would add 6 calendar entries" in out   # Mon-Wed: workout + stretch each
+    assert fake.calls == [] and not gw.STATE_FILE.exists()
+
+
 def test_scheduled_pairs_reads_any_shape():
     payload = {"calendarItems": [{"itemType": "workout", "workoutId": 42, "date": "2026-12-01"},
                                  {"itemType": "activity", "date": "2026-12-01"}],

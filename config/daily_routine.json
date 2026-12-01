@@ -1,0 +1,14 @@
+{
+  "_help": "Jack's daily routine: one workout + one stretch a day (runs come from the Run Lab plan, separately). Times are 24-hour (14:30 = 2:30 PM) in the timezone below. A period runs from 'from' to 'until', both days included; leave one out for open-ended; the first period that matches a day wins. Weekdays not listed under a period's 'workout' are stretch-only days. Read by tools/export_static.py (docs/lineup.json, the watch face) and tools/garmin_workouts.py schedule.",
+  "timezone": "America/New_York",
+  "workout": {"label": "WORKOUT", "min": 20},
+  "stretch": {"label": "STRETCH", "min": 15, "time": "22:30", "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]},
+  "periods": [
+    {"name": "Fall 2026 semester", "until": "2026-12-10",
+     "workout": {"mon": "10:00", "tue": "14:30", "wed": "10:00", "thu": "14:30"}},
+    {"name": "Winter break", "from": "2026-12-11", "until": "2027-01-11",
+     "workout": {"mon": "10:00", "tue": "10:00", "wed": "10:00", "thu": "10:00", "fri": "10:00"}},
+    {"name": "Spring 2027 semester", "from": "2027-01-12",
+     "workout": {"mon": "10:00", "tue": "10:00", "thu": "10:00", "fri": "10:00"}}
+  ]
+}

@@ -7,7 +7,8 @@ tools/dump_routines.mjs), so editing a routine in Run Lab and re-running `sync` 
     python -m tools.garmin_workouts login        # Jack only, in Terminal, once (password is never stored)
     python -m tools.garmin_workouts devices      # which watch(es) the account has
     python -m tools.garmin_workouts sync [--only KEY] [--stretch-sport ...]
-    python -m tools.garmin_workouts schedule --days 14 [--circuit-days mon,wed,fri] [--circuit KEY] [--dry-run]
+    python -m tools.garmin_workouts schedule --days 14 [--circuit KEY] [--dry-run]   # days from config/daily_routine.json
+    python -m tools.garmin_workouts schedule --days 14 --circuit-days mon,wed,fri       # override the workout days
     python -m tools.garmin_workouts unschedule [--from YYYY-MM-DD]
     python -m tools.garmin_workouts status
 
@@ -27,6 +28,8 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+from analysis import routine
 
 ROOT = Path(__file__).resolve().parent.parent
 GARMIN_DIR = ROOT / "data" / "garmin"
@@ -176,17 +179,36 @@ def content_hash(workout: dict) -> str:
 
 # ----------------------------------------------------------------- scheduling (pure)
 
-def plan_dates(start: dt.date, days: int, circuit_days: set[str]) -> list[tuple[str, str]]:
-    """[(YYYY-MM-DD, 'stretch'|'circuit')]: the stretch every day, the circuit on the chosen weekdays."""
+def plan_dates(start: dt.date, days: int, circuit_days: set[str] | None = None,
+               routine_cfg: dict | None = None) -> list[tuple[str, str]]:
+    """[(YYYY-MM-DD, 'stretch'|'circuit')].
+
+    With a routine config (config/daily_routine.json): the stretch on its stretch days, the circuit on that date's
+    workout days (they change with the semester). circuit_days (weekday names) overrides the workout days.
+    Without one: the stretch every day, the circuit on circuit_days."""
     if not 1 <= days <= MAX_SCHEDULE_DAYS:
         raise ValueError(f"--days must be 1 to {MAX_SCHEDULE_DAYS}")
     out = []
     for i in range(days):
         d = start + dt.timedelta(days=i)
-        out.append((d.isoformat(), "stretch"))
-        if WEEKDAYS[d.weekday()] in circuit_days:
+        if circuit_days is not None:
+            workout = WEEKDAYS[d.weekday()] in circuit_days
+        else:
+            workout = routine_cfg is not None and routine.workout_time(routine_cfg, d) is not None
+        if workout:                                   # the workout is earlier in the day than the bedtime stretch
             out.append((d.isoformat(), "circuit"))
+        if routine_cfg is None or routine.stretch_time(routine_cfg, d) is not None:
+            out.append((d.isoformat(), "stretch"))
     return out
+
+
+def _slot_time(cfg: dict | None, day: str, slot: str) -> str:
+    """' at 10:00' from the routine config, for the printed listing ('' if it has no time for that day)."""
+    if cfg is None:
+        return ""
+    d = dt.date.fromisoformat(day)
+    t = routine.stretch_time(cfg, d) if slot == "stretch" else routine.workout_time(cfg, d)
+    return f" at {t:%H:%M}" if t else ""
 
 
 def parse_weekdays(text: str | None) -> set[str]:
@@ -348,7 +370,12 @@ def cmd_schedule(args) -> None:
                 sys.exit(f"'{k}' isn't on Garmin yet. Run sync first.")
             state["workouts"][k] = {"id": None, "name": f"{PREFIX}{WORKOUT_NAMES.get(k, k)} (not synced yet)"}
     start = dt.date.fromisoformat(args.start) if args.start else dt.date.today()
-    plan = plan_dates(start, args.days, parse_weekdays(args.circuit_days))
+    cfg = routine.load(getattr(args, "routine", None) or routine.CONFIG)
+    plan = plan_dates(start, args.days, parse_weekdays(args.circuit_days) if args.circuit_days else None, cfg)
+    # entries this script added earlier inside the window that the routine no longer wants (e.g. an old Friday circuit)
+    wanted = {f"{day}|{keys[slot]}" for day, slot in plan}
+    last = (start + dt.timedelta(days=args.days - 1)).isoformat()
+    stale = sorted(t for t in state["scheduled"] if start.isoformat() <= t[:10] <= last and t not in wanted)
     remote = set()
     g = None
     if not args.dry_run:
@@ -368,7 +395,8 @@ def cmd_schedule(args) -> None:
             skipped += 1
             continue
         if args.dry_run:
-            print(f"would add {day} {state['workouts'][key]['name']}")
+            print(f"would add {day} {dt.date.fromisoformat(day):%a} {state['workouts'][key]['name']}"
+                  f"{_slot_time(cfg, day, slot)}")
             added += 1
             continue
         resp = g.schedule_workout(wid, day) or {}
@@ -377,6 +405,9 @@ def cmd_schedule(args) -> None:
         added += 1
     verb = "Would add" if args.dry_run else "Added"
     print(f"{verb} {added} calendar entries, {skipped} already there.")
+    if stale:
+        print(f"Not in the routine any more (added earlier, left in place): {', '.join(stale)}. "
+              f"To clear them: unschedule --from {stale[0][:10]}, then schedule again.")
 
 
 def cmd_unschedule(args) -> None:
@@ -417,7 +448,8 @@ def main(argv=None) -> None:
     sub.add_parser("devices")
     s = sub.add_parser("schedule")
     s.add_argument("--days", type=int, default=14)
-    s.add_argument("--circuit-days", help="e.g. mon,wed,fri (stretch goes on every day)")
+    s.add_argument("--circuit-days", help="e.g. mon,wed,fri: overrides the workout days in config/daily_routine.json")
+    s.add_argument("--routine", help="routine file (default config/daily_routine.json)")
     s.add_argument("--circuit", choices=[k for k in keys if k != "stretch"], default="circuit",
                    help="which workout goes on circuit days")
     s.add_argument("--start", help="YYYY-MM-DD (default today)")
