@@ -102,3 +102,15 @@ def test_empty_database_exports_without_crashing(tmp_path):
     out = tmp_path / "docs"
     summary = export_static.export(path, out, today=TODAY)
     assert summary["runs"] == 0 and (out / "data/runs.json").exists()
+
+
+def test_writes_the_watch_face_lineup(source, tmp_path):
+    from datetime import datetime, timezone
+    now = datetime(2026, 9, 30, 16, 0, tzinfo=timezone.utc)          # Wed Sep 30, noon in New York
+    out = tmp_path / "docs"
+    export_static.export(source, out, today=TODAY, now=now)
+    data = json.loads((out / "lineup.json").read_text())
+    assert data["updated"] == int(now.timestamp())
+    assert [i["label"] for i in data["items"]] == ["WORKOUT", "STRETCH", "WORKOUT", "STRETCH"]   # Wed 10:00, Thu 14:30
+    assert data["lastRun"] == {"m": 2000, "at": int(datetime(2026, 9, 29, 22, 0, tzinfo=timezone.utc).timestamp())}
+    assert set(data) == {"updated", "items", "lastRun"}
